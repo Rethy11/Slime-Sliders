@@ -3126,7 +3126,7 @@
         // in it - enemies, in-flight projectiles, and hazard tiles (never the outer sky, which
         // isn't a real tile at all) - stays chilled/frozen for HEART_OF_ICE_DURATION frames,
         // independent of how long it's actually inside the radius.
-        const HEART_OF_ICE_RADIUS = 2.5 * HEX_TILE_DIST;
+        const HEART_OF_ICE_RADIUS = 3.5 * HEX_TILE_DIST;
         const HEART_OF_ICE_DURATION = 120; // 2 seconds at 60fps
         const HEART_OF_ICE_SLOW = 0.35; // enemies/projectiles move at 35% speed while chilled
 
@@ -7837,6 +7837,20 @@
             ctx.restore();
         }
 
+        // Heart of Ice: same source-atop tint trick as drawIrradiatedTint above, but a steady
+        // light blue rather than a pulsing green, so a chilled enemy visibly reads as slowed
+        // on top of whatever sprite it's already wearing. Call after the entity's normal sprite
+        // has been drawn.
+        function drawChilledTint(x, y, radius) {
+            ctx.save();
+            ctx.beginPath(); ctx.arc(x, y, radius * 1.6, 0, Math.PI * 2); ctx.clip();
+            ctx.globalCompositeOperation = 'source-atop';
+            ctx.globalAlpha = 0.5;
+            ctx.fillStyle = '#bfe8f5';
+            ctx.fillRect(x - radius * 1.6, y - radius * 1.6, radius * 3.2, radius * 3.2);
+            ctx.restore();
+        }
+
         function drawCharacterModel(x, y, vx, vy, radius, colorId, isJiggling, hatId, targetCtx) {
             let c = targetCtx || ctx;
             let renderY = y; let speed = Math.sqrt(vx * vx + vy * vy);
@@ -8707,6 +8721,34 @@
                     ctx.restore();
                 }
             }
+            // Heart of Ice: hazard tiles frozen solid by the mythic item get an actual ice-cap
+            // look - a light blue sheet with a faint crackled shine - rather than just quietly
+            // behaving like land. tile.iceBridge is set/cleared by mythic_yeti's proc and
+            // updateFrozenHazards, so this naturally disappears the moment a tile thaws back
+            // into a hazard hole. Distinct in color/texture from the Glacier skin's permanent
+            // frost above so the two never read as the same thing.
+            if (frozenHazardTiles.length) {
+                let frozenVisible = visLand.filter(t => t.iceBridge);
+                if (frozenVisible.length) {
+                    ctx.save();
+                    pathHexUnion(ctx, frozenVisible);
+                    ctx.globalAlpha = 0.9; ctx.fillStyle = '#bfe8f5'; ctx.fill();
+                    ctx.globalAlpha = 1; ctx.strokeStyle = '#4fa3c7'; ctx.lineWidth = 2; ctx.stroke();
+                    ctx.restore();
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1.5;
+                    for (let ft of frozenVisible) {
+                        ctx.beginPath();
+                        ctx.moveTo(ft.x - HEX_SIZE*0.32, ft.y - HEX_SIZE*0.22);
+                        ctx.lineTo(ft.x + HEX_SIZE*0.12, ft.y + HEX_SIZE*0.08);
+                        ctx.lineTo(ft.x + HEX_SIZE*0.34, ft.y - HEX_SIZE*0.28);
+                        ctx.moveTo(ft.x + HEX_SIZE*0.12, ft.y + HEX_SIZE*0.08);
+                        ctx.lineTo(ft.x + HEX_SIZE*0.05, ft.y + HEX_SIZE*0.32);
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                }
+            }
             // Magma: ground the player has slid over stays charred and cracked forever, with
             // slow-pulsing molten cracks glowing through.
             if (lavaScorchedTiles.size) {
@@ -9432,7 +9474,10 @@
                     // Corrupted Data: enemy projectiles render as their raw collision circle.
                     if (player.color === 'corrupted') { window.LegendaryStageEffects.corrupted.drawHitboxCircle(ctx, p.x, p.y, p.radius, '#ff003c', 'PRJ'); }
                     else {
-                        ctx.fillStyle = p.deflected ? '#ff477e' : '#ff0055'; ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2); ctx.fill();
+                        // Heart of Ice: caught-in-the-pulse projectiles read as chilled/blue
+                        // instead of their normal red, matching the slowed enemy tint below.
+                        let projFill = p.chilled ? '#bfe8f5' : (p.deflected ? '#ff477e' : '#ff0055');
+                        ctx.fillStyle = projFill; ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2); ctx.fill();
                         ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.x-2, p.y-2, p.radius*0.4, 0, Math.PI*2); ctx.fill();
                     }
                 }
@@ -9534,6 +9579,8 @@
                     // Toxic Sludge: tint the sprite itself sickly green on top of its normal
                     // art, in addition to the aura glow drawn behind it above.
                     if (e.irradiated) drawIrradiatedTint(e.x, e.y, e.radius);
+                    // Heart of Ice: enemies caught in the pulse read as chilled/blue too.
+                    if (e.chilled) drawChilledTint(e.x, e.y, e.radius);
                     e.x = realEX; e.y = realEY;
                 }
                 else if (item.type === 'companion') {

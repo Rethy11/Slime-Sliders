@@ -1743,6 +1743,10 @@
         // Kept as its own array (rather than reusing `companions`) since these are transient
         // summons on a recurring timer, not a persistent stack tied to an owned item count.
         let royalJellySlimes = [];
+        // Hazard tiles currently frozen solid/walkable by the Heart of Ice mythic item - see
+        // mythic_yeti's proc and updateFrozenHazards, which counts each one down and reverts
+        // it back to a normal hazard hole once its timer runs out.
+        let frozenHazardTiles = [];
         // Hex tiles the player has slid over while the Glacier ("ice") skin is equipped - these
         // render with Snow-biome ground colors for the rest of the level (see drawIceFrostOverlay).
         let iceFrostedTiles = new Set();
@@ -1798,8 +1802,8 @@
                 desc: 'Periodically summons two angry gacha slimes at your sides, mimicking King Slime\'s own Slime Split - they home in on the nearest enemy and attack.' },
             mythic_desertlion: { id: 'mythic_desertlion', rarity: 'mythic', bossId: 'desertlion', name: 'Sandstorm Horns',
                 desc: 'Charges up a ring, then stays ready - double tap to plant yourself in place, swipe to aim, and unleash a short invincible Sand Charge dash that kills every enemy in your path.' },
-            mythic_yeti: { id: 'mythic_yeti', rarity: 'mythic', bossId: 'yeti', name: 'Frostbound Horn',
-                desc: 'Periodically unleashes the Yeti\'s own Frost Breath - a spray of many icicle shards toward wherever you\'re heading.' },
+            mythic_yeti: { id: 'mythic_yeti', rarity: 'mythic', bossId: 'yeti', name: 'Heart of Ice',
+                desc: 'Emits a chilling pulse that slows enemies and projectiles and freezes hazards solid.' },
             mythic_lavaworm: { id: 'mythic_lavaworm', rarity: 'mythic', bossId: 'lavaworm', name: 'Molten Core',
                 desc: 'Periodically erupts in a Magma Burst of embers, melting a little extra gold out of the ground each time.' },
             mythic_crocodile: { id: 'mythic_crocodile', rarity: 'mythic', bossId: 'crocodile', name: 'Ancient Jaws',
@@ -3117,6 +3121,14 @@
         // How far a patrol slime can "see" - any enemy within this range breaks it off its
         // patrol to go attack, same as the mutual-destroy collision already does on contact.
         const ROYAL_JELLY_SIGHT_RANGE = 2 * HEX_TILE_DIST;
+        // Heart of Ice (Yeti mythic item, reworked from the old Frostbound Horn icicle-spray):
+        // every proc emits a chilling pulse in this radius around the player. Anything caught
+        // in it - enemies, in-flight projectiles, and hazard tiles (never the outer sky, which
+        // isn't a real tile at all) - stays chilled/frozen for HEART_OF_ICE_DURATION frames,
+        // independent of how long it's actually inside the radius.
+        const HEART_OF_ICE_RADIUS = 2.5 * HEX_TILE_DIST;
+        const HEART_OF_ICE_DURATION = 120; // 2 seconds at 60fps
+        const HEART_OF_ICE_SLOW = 0.35; // enemies/projectiles move at 35% speed while chilled
 
         const mythicItemEngine = {
             mythic_kingslime: {
@@ -3128,9 +3140,7 @@
                 // ROYAL_JELLY_PATROL_RADIUS of that point - it never follows the player.
                 // Otherwise these function exactly like Slime Squad companions - see the
                 // royalJellySlimes movement/collision blocks in update().
-                proc: (count) => {
-                    let facing = (Math.abs(player.vx) + Math.abs(player.vy) > 0.3) ? Math.atan2(player.vy, player.vx) : (player.facing || 0);
-                    let sides = [facing - Math.PI / 2, facing + Math.PI / 2];
+                proc: () => {
                     for (let side of sides) {
                         let sx = player.worldX + Math.cos(side) * (player.radius + 26);
                         let sy = player.worldY + Math.sin(side) * (player.radius + 26);
@@ -3149,36 +3159,52 @@
             // recurring auto-fire proc like the others. Its ring-charge/aim/dash logic is
             // ticked directly in update() and triggered by handleLionDoubleTap().
             mythic_yeti: {
-                baseInterval: 480, tint: '#bfe8f5',
-                proc: (count) => {
-                    // Mimics the Yeti's own many-bullets attack (Frost Breath): a spray of
-                    // icicle shards fired in a tight cone toward wherever you're heading.
-                    let facing = (Math.abs(player.vx) + Math.abs(player.vy) > 0.3) ? Math.atan2(player.vy, player.vx) : (player.facing || 0);
-                    let n = 9 + count * 3; let spread = 0.85;
-                    for (let i = 0; i < n; i++) {
-                        let t = n === 1 ? 0 : (i / (n - 1)) - 0.5;
-                        let a = facing + t * spread;
-                        let speed = 3 + Math.random() * 1.5;
-                        icicles.push({ x: player.worldX, y: player.worldY, vx: Math.cos(a)*speed, vy: Math.sin(a)*speed, angle: a, traveled: 0, maxRange: 260, radius: 7, tint: '#bfe8f5' });
+                // Every 5s. Reworked from the old Frostbound Horn icicle-spray into an aura
+                // pulse - see HEART_OF_ICE_* above and updateFrozenHazards for how the
+                // chill/freeze itself is ticked and cleared back off each affected thing.
+                baseInterval: 300, tint: '#bfe8f5',
+                proc: () => {
+                    let radius = HEART_OF_ICE_RADIUS;
+
+                    for (let e of enemies) {
+                        if (dist(player.worldX, player.worldY, e.x, e.y) > radius) continue;
+                        if (!e.chilled) { e.chilled = true; e._preChillSpeed = e.speed; e.speed *= HEART_OF_ICE_SLOW; }
+                        e.chillTimer = HEART_OF_ICE_DURATION;
                     }
+                    for (let p of projectiles) {
+                        if (dist(player.worldX, player.worldY, p.x, p.y) > radius) continue;
+                        if (!p.chilled) { p.chilled = true; p._preChillVx = p.vx; p._preChillVy = p.vy; p.vx *= HEART_OF_ICE_SLOW; p.vy *= HEART_OF_ICE_SLOW; }
+                        p.chillTimer = HEART_OF_ICE_DURATION;
+                    }
+                    // Freeze hazard tiles solid (walkable) - skip real bridges (already
+                    // walkable land) and, since off-map sky has no tile object at all, the
+                    // outer sky is automatically excluded just by iterating hexTiles.
+                    for (let tile of hexTiles.values()) {
+                        if (tile.type !== 'hole' || tile.isBridge) continue;
+                        if (dist(player.worldX, player.worldY, tile.x, tile.y) > radius) continue;
+                        if (!tile.iceBridge) { tile.iceBridge = true; tile.type = 'land'; frozenHazardTiles.push(tile); }
+                        tile.iceBridgeTimer = HEART_OF_ICE_DURATION;
+                    }
+
+                    splashes.push({ x: player.worldX, y: player.worldY, vx: 0, vy: 0, life: 1, maxLife: 1, type: 'frostring', color: '#bfe8f5', maxRadius: radius });
                     playSFX('ice_nova');
                 }
             },
             mythic_lavaworm: {
                 baseInterval: 440, tint: '#ff6a2b',
-                proc: (count) => {
-                    let n = 5 + count * 2; let baseA = Math.random() * Math.PI * 2;
+                proc: () => {
+                    let n = 7; let baseA = Math.random() * Math.PI * 2;
                     for (let i = 0; i < n; i++) { let a = baseA + (i / n) * Math.PI * 2; icicles.push({ x: player.worldX, y: player.worldY, vx: Math.cos(a)*3.4, vy: Math.sin(a)*3.4, angle: a, traveled: 0, maxRange: 280, radius: 7, tint: '#ff6a2b' }); }
                     // Utility: melts a little bonus gold out of the ground each proc.
-                    grantGold(3 + count * 2);
+                    grantGold(5);
                     playSFX('fire');
                 }
             },
             mythic_crocodile: {
                 baseInterval: 460, tint: '#5a7a2e',
-                proc: (count) => {
+                proc: () => {
                     let facing = Math.atan2(player.vy, player.vx) || 0;
-                    let n = 5 + count;
+                    let n = 6;
                     for (let i = 0; i < n; i++) { let a = facing - Math.PI/2 + (i/(n-1||1)) * Math.PI; icicles.push({ x: player.worldX, y: player.worldY, vx: Math.cos(a)*4.5, vy: Math.sin(a)*4.5, angle: a, traveled: 0, maxRange: 260, radius: 7, tint: '#5a7a2e' }); }
                     // Utility: snaps any nearby incoming projectiles out of the air.
                     for (let p of projectiles) { if (!p.deflected && dist(p.x, p.y, player.worldX, player.worldY) < 130) p.deflected = true; }
@@ -3187,8 +3213,8 @@
             },
             mythic_bear: {
                 baseInterval: 500, tint: '#7a5233',
-                proc: (count) => {
-                    let n = 7 + count; let speed = 3.2;
+                proc: () => {
+                    let n = 8; let speed = 3.2;
                     for (let i = 0; i < n; i++) { let a = (i / n) * Math.PI * 2; icicles.push({ x: player.worldX, y: player.worldY, vx: Math.cos(a)*speed, vy: Math.sin(a)*speed, angle: a, traveled: 0, maxRange: 240, radius: 8, tint: '#7a5233' }); }
                     // Utility: shoves every nearby enemy back away from the player.
                     for (let e of enemies) { let d = dist(player.worldX, player.worldY, e.x, e.y); if (d < 200 && d > 1) { let dx = e.x - player.worldX, dy = e.y - player.worldY; e.x += (dx/d) * 14; e.y += (dy/d) * 14; } }
@@ -3198,20 +3224,32 @@
             }
         };
 
-        // Ticks every mythic item currently held, once per frame. Each stack shortens the
-        // interval (diminishing, like Spikes/Wilkshirian Knowledge) rather than firing extra
-        // bursts on the same frame count - keeps a single timer per id instead of one per stack.
+        // Ticks every mythic item currently held, once per frame. Mythic items are one-per-run
+        // (see bossItemsAwarded), so each id here fires its proc on a plain fixed interval.
         function updateMythicItems() {
             for (let id in mythicItemEngine) {
-                let count = runItems[id];
-                if (!count) continue;
+                if (!runItems[id]) continue;
                 let eng = mythicItemEngine[id];
                 player.mythicTimers = player.mythicTimers || {};
                 player.mythicTimers[id] = (player.mythicTimers[id] || 0) + 1;
-                let interval = Math.max(120, eng.baseInterval - (count - 1) * 60);
-                if (player.mythicTimers[id] >= interval) {
+                if (player.mythicTimers[id] >= eng.baseInterval) {
                     player.mythicTimers[id] = 0;
-                    eng.proc(count);
+                    eng.proc();
+                }
+            }
+        }
+
+        // Ticks every hazard tile currently frozen solid by Heart of Ice, reverting it back
+        // to a normal hazard hole once its timer runs out. A later proc catching the same
+        // tile again just tops iceBridgeTimer back up (see mythic_yeti's proc) rather than
+        // pushing a duplicate entry here.
+        function updateFrozenHazards() {
+            for (let i = frozenHazardTiles.length - 1; i >= 0; i--) {
+                let tile = frozenHazardTiles[i];
+                tile.iceBridgeTimer--;
+                if (tile.iceBridgeTimer <= 0) {
+                    tile.type = 'hole'; tile.iceBridge = false;
+                    frozenHazardTiles.splice(i, 1);
                 }
             }
         }
@@ -3819,7 +3857,7 @@
 
         function generateLevel() {
             items = []; enemies = []; trees = []; hives = []; decorations = []; projectiles = []; icicles = []; iceBlocks = [];
-            flameParticles = []; leaves = []; splashes = []; powerups = []; chest = null; fishingScene = null; skeletonChests = []; surviveChests = []; skinTrader = null; goldTrader = null; docks = [];
+            flameParticles = []; leaves = []; splashes = []; powerups = []; chest = null; fishingScene = null; skeletonChests = []; surviveChests = []; skinTrader = null; goldTrader = null; docks = []; frozenHazardTiles = [];
             hexTiles = new Map(); landHexList = []; holeHexList = []; borderHexList = []; fences = [];
             player.activePowerup = null; player.powerupDuration = 0; player.powerupTimeLeft = 0; player.hazardTimer = 0; player.spikesTimer = 0;
             player.plasmaTimer = 0; player.invulnerableTimer = 0; player.wilkshirianTimer = 0;
@@ -6621,6 +6659,7 @@
 
                     // --- Mythic boss items: recurring attack-mimic procs (see updateMythicItems) ---
                     updateMythicItems();
+                    updateFrozenHazards();
 
                     // --- Mythic: Sandstorm Horns (Minotaur) - ring charges like Plasma Beam but,
                     // unlike Plasma Beam, stays full/ready once charged instead of auto-firing.
@@ -6939,6 +6978,10 @@
                         if (!isNearScreen(e.x, e.y, e.radius)) continue;
                         let speedMod = 1 + (Math.min(20, level) * 0.05);
                         let dToPlayer = dist(player.worldX, player.worldY, e.x, e.y);
+                        // Heart of Ice: while chilled, this enemy's own e.speed is already
+                        // scaled down (set when the pulse first caught it), so every movement
+                        // branch below slows for free without needing its own check.
+                        if (e.chilled) { e.chillTimer--; if (e.chillTimer <= 0) { e.speed = e._preChillSpeed; e.chilled = false; } }
                         
                         if ((e.type === 'dasher' || e.type === 'wanderer') && !isSafe(e.x, e.y)) {
                             spawnSplash(e.x, e.y); destroyEnemyByIndex(i, [0,0]); continue;
@@ -7049,7 +7092,11 @@
                                 // sight, matched by the fade-out drawn in drawBossGeneric and the
                                 // resurfacing splash exec() fires later at the new spot.
                                 if (e.currentAttack.isAmbush && e.stateTimer === 0) { spawnSplash(e.x, e.y); }
-                                e.stateTimer++;
+                                // Heart of Ice: chilled bosses telegraph their attacks in slow
+                                // motion too, not just move slower - safe to do with a
+                                // fractional increment since this state only ever compares
+                                // stateTimer with >= and === 0, never an exact frame count.
+                                e.stateTimer += (e.chilled ? HEART_OF_ICE_SLOW : 1);
                                 if (e.stateTimer >= e.currentAttack.telegraph) {
                                     e.currentAttack.exec(e);
                                     e.state = 'attack'; e.stateTimer = 0;
@@ -7255,6 +7302,7 @@
                 for (let i = projectiles.length - 1; i >= 0; i--) {
                     let p = projectiles[i];
                     if (!isNearScreen(p.x, p.y)) { projectiles.splice(i, 1); continue; }
+                    if (p.chilled) { p.chillTimer--; if (p.chillTimer <= 0) { p.vx = p._preChillVx; p.vy = p._preChillVy; p.chilled = false; } }
                     p.x += p.vx; p.y += p.vy; let hitObstacle = false;
                         for (let j = companions.length - 1; j >= 0; j--) {
                             let comp = companions[j];
@@ -9327,6 +9375,7 @@
                     let s = item.obj;
                     ctx.save(); ctx.globalAlpha = Math.max(0, s.life / s.maxLife); ctx.fillStyle = s.color; ctx.strokeStyle = s.color;
                     if (s.type === 'ripple') { ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(s.x, s.y, 10 + (1 - s.life/s.maxLife)*35, 0, Math.PI*2); ctx.stroke(); } 
+                    else if (s.type === 'frostring') { ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(s.x, s.y, (1 - s.life/s.maxLife) * s.maxRadius, 0, Math.PI*2); ctx.stroke(); }
                     else { ctx.beginPath(); ctx.arc(s.x, s.y, 2 + (s.life/s.maxLife)*4, 0, Math.PI*2); ctx.fill(); }
                     ctx.restore();
                 }
@@ -9768,7 +9817,7 @@
             player.activePowerup = null; player.powerupDuration = 0; player.powerupTimeLeft = 0; player.spikesTimer = 0;
             projectiles = []; icicles = []; flameParticles = []; iceBlocks = [];
             splashes = []; leaves = []; screenShake = 0; hives = [];
-            runItems = {}; bossItemsAwarded = {}; companions = []; royalJellySlimes = []; playerTrail = []; shurikenSpin = 0; skeletonChests = []; plasmaBeamFX = [];
+            runItems = {}; bossItemsAwarded = {}; companions = []; royalJellySlimes = []; frozenHazardTiles = []; playerTrail = []; shurikenSpin = 0; skeletonChests = []; plasmaBeamFX = [];
             player.plasmaTimer = 0; player.invulnerableTimer = 0; player.wilkshirianTimer = 0; player.spectreBoostTimer = 0; player.mythicTimers = {};
             player.lionRingCharge = 0; player.lionAimTimer = 0; player.lionAimMax = 0; player.lionAimAngle = 0; player.lionAimTargetAngle = 0;
             player.lionDashTimer = 0;

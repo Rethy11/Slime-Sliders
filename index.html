@@ -3141,6 +3141,8 @@
                 // Otherwise these function exactly like Slime Squad companions - see the
                 // royalJellySlimes movement/collision blocks in update().
                 proc: () => {
+                    let facing = (Math.abs(player.vx) + Math.abs(player.vy) > 0.3) ? Math.atan2(player.vy, player.vx) : (player.facing || 0);
+                    let sides = [facing - Math.PI / 2, facing + Math.PI / 2];
                     for (let side of sides) {
                         let sx = player.worldX + Math.cos(side) * (player.radius + 26);
                         let sy = player.worldY + Math.sin(side) * (player.radius + 26);

@@ -615,7 +615,7 @@ h2 { margin-bottom: 20px; }
     <!-- Bottom-left corner icon: opens Settings -->
     <button id="settings-corner-btn" class="corner-icon"><img class="icon-img" id="settings-icon-img" style="width:1.6rem;height:1.6rem;" alt=""></button>
     <!-- Bottom-right corner icon: shows a "?" info icon only on the title screen -->
-    <button id="almanac-corner-btn" class="corner-icon"><img class="icon-img" id="almanac-icon-img" style="width:1.6rem;height:1.6rem;" alt=""><span class="notif-dot" id="almanac-corner-dot"></span></button>
+    <button id="almanac-corner-btn" class="corner-icon" style="display:none"><img class="icon-img" id="almanac-icon-img" style="width:1.6rem;height:1.6rem;" alt=""><span class="notif-dot" id="almanac-corner-dot"></span></button>
     <div id="unlock-popup"><img class="icon-img" id="unlock-star-l" style="width:1em;height:1em;" alt=""> <span id="unlock-popup-text">New Enemy Entry Unlocked!</span> <img class="icon-img" id="unlock-star-r" style="width:1em;height:1em;" alt=""></div>
     <div id="lion-tutorial-popup"><span id="lion-tutorial-text"></span><span id="lion-tutorial-sub" class="lion-tutorial-sub">Double tap to continue</span></div>
     <div id="shop-modal" class="modal">
@@ -753,6 +753,7 @@ h2 { margin-bottom: 20px; }
             <span style="font-weight:bold;">Controls</span>
             <button id="controls-toggle" class="toggle-btn">Regular</button>
         </div>
+        <button id="settings-info-btn" class="corner-icon" style="position:relative; bottom:auto; margin:15px auto 0; background:#9b59b6;"><img class="icon-img" id="settings-info-icon" style="width:1.6rem;height:1.6rem;" alt="Info"></button>
         <button id="leave-game-btn" class="menu-btn" style="display:none; background:#e74c3c; width:100%; margin:10px 0 0 0; min-width:0; box-sizing:border-box;">Leave Game</button>
     </div>
     <div id="portal-modal" class="modal">
@@ -4121,6 +4122,7 @@ byId('unlock-star-l').src = iconDataURL('star', 20);
 byId('unlock-star-r').src = iconDataURL('star', 20);
 byId('settings-icon-img').src = iconDataURL('gear', 32);
 byId('almanac-icon-img').src = iconDataURL('question', 32);
+byId('settings-info-icon').src = iconDataURL('question', 32);
 document.querySelectorAll('button').forEach(btn => { btn.addEventListener('mousedown', () => { if (btn.id === 'bootScreen' && btn.classList.contains('playing')) return; playSFX('click'); }); });
 // Builds the shop modal markup (gacha, skins and hats)
 function buildShopUI() {
@@ -4243,40 +4245,56 @@ function handleGachaMove(e) {
 // Releases the dragged gacha slime
 function handleGachaUp() { draggedGachaSlime = null; }
 // Initializes the gacha machine canvas, its slimes and their physics
+function makeGachaSlime(category, itemData, radius) {
+    return {
+        x: 40 + Math.random() * 220, y: 100 + Math.random() * 100,
+        vx: (Math.random() - 0.5) * 2, vy: (Math.random() - 0.5) * 2,
+        radius, color: itemData.color || '#3498db', isAnimated: itemData.isAnimated,
+        preview: itemData.preview, category, skinData: itemData
+    };
+}
+function loadGachaPool() {
+    try {
+        return JSON.parse(storage.get('gachaPool') || '[]').map(([category, id]) => {
+            let list = category === 'rare' ? rareSkins : category === 'hat' ? hats : basicSkins;
+            let item = list.find(x => x.id === id);
+            return item && makeGachaSlime(category, item, category === 'hat' ? 14 : 16);
+        }).filter(Boolean);
+    } catch (e) { return []; }
+}
 function setupGachaPhysics() {
     gachaCanvas = byId('gacha-canvas');
     if (!gachaCanvas) return;
     gachaCtx = gachaCanvas.getContext('2d');
-    gachaSlimes = [];
-    crane.state = 'idle';
-    crane.x = 150;
-    crane.y = crane.restY;
-    crane.prevX = crane.x; crane.prevY = crane.y;
-    crane.targetSlime = null;
-    crane.isBatch = false;
-    // In case the shop was closed/reopened mid x10-pull
-    cranes = [crane];
-    gachaTenInProgress = false;
-    pendingGachaTenResults = [];
-    pendingGachaTenGotNewRare = false;
+    // A pull still in flight (shop closed mid-animation) resumes where it left off
+    let pulling = crane.state !== 'idle' || gachaTenInProgress;
+    if (!pulling) {
+        crane.x = 150;
+        crane.y = crane.restY;
+        crane.prevX = crane.x; crane.prevY = crane.y;
+        crane.targetSlime = null;
+        crane.isBatch = false;
+        cranes = [crane];
+        pendingGachaTenResults = [];
+        pendingGachaTenGotNewRare = false;
+    }
     // Reset the gacha loop's clock/accumulator so re-opening the shop
     loopGachaPhysics.lastTime = performance.now();
     gachaAccumulator = 0;
-    const GACHA_POOL_SIZE = 28;
-    for (let i = 0; i < GACHA_POOL_SIZE; i++) {
-        let { category, itemData, radius } = rollGachaItem();
-        gachaSlimes.push({
-            x: 40 + Math.random() * 220,
-            y: 100 + Math.random() * 100,
-            vx: (Math.random() - 0.5) * 2,
-            vy: (Math.random() - 0.5) * 2,
-            radius: radius,
-            color: itemData.color || '#3498db',
-            isAnimated: itemData.isAnimated,
-            preview: itemData.preview,
-            category: category,
-            skinData: itemData
-        });
+    // The pool only changes after a pull; otherwise it survives closing the shop and reloading the game
+    if (!pulling) {
+        let used = storage.get('gachaPoolUsed') === '1';
+        if (used) gachaSlimes = [];
+        else if (!gachaSlimes.length) gachaSlimes = loadGachaPool();
+        if (!gachaSlimes.length) {
+            const GACHA_POOL_SIZE = 28;
+            for (let i = 0; i < GACHA_POOL_SIZE; i++) {
+                let { category, itemData, radius } = rollGachaItem();
+                gachaSlimes.push(makeGachaSlime(category, itemData, radius));
+            }
+            storage.set('gachaPool', JSON.stringify(gachaSlimes.map(g => [g.category, g.skinData.id])));
+            storage.set('gachaPoolUsed', '0');
+        }
     }
     gachaCanvas.onmousedown = gachaCanvas.ontouchstart = (e) => {
         if (crane.state !== 'idle') return;
@@ -4566,7 +4584,7 @@ const GACHA_ONE_COST = 250;
 // Spends coins on a single gacha pull and starts the crane
 function pullGacha() {
     if (totalCoins < GACHA_ONE_COST || crane.state !== 'idle' || gachaSlimes.length === 0) return;
-    totalCoins -= GACHA_ONE_COST; storage.set('landSlidersCoins', totalCoins); updateHUD(); updateShopButtons();
+    totalCoins -= GACHA_ONE_COST; storage.set('landSlidersCoins', totalCoins); storage.set('gachaPoolUsed', '1'); updateHUD(); updateShopButtons();
     storage.set('gachaPullCount', (parseInt(storage.get('gachaPullCount') || 0)) + 1);
     checkAchievements();
     let revealOverlay = byId('gacha-reveal-overlay');
@@ -4599,7 +4617,7 @@ function pullGachaTen() {
             skinData: itemData
         });
     }
-    totalCoins -= GACHA_TEN_COST; storage.set('landSlidersCoins', totalCoins); updateHUD(); updateShopButtons();
+    totalCoins -= GACHA_TEN_COST; storage.set('landSlidersCoins', totalCoins); storage.set('gachaPoolUsed', '1'); updateHUD(); updateShopButtons();
     storage.set('gachaPullCount', (parseInt(storage.get('gachaPullCount') || 0)) + 10);
     gachaTenInProgress = true;
     pendingGachaTenResults = [];
@@ -5155,6 +5173,7 @@ function toggleCornerRightIcon() {
 let cornerIsInfo = true;
 function updateCornerRightIconForTitle(isTitle) {
     cornerIsInfo = isTitle;
+    byId('almanac-corner-btn').style.display = isTitle ? 'none' : 'flex';
     byId('almanac-icon-img').src = iconDataURL(isTitle ? 'question' : 'trophy', 32);
     // The red notif dot belongs to the Almanac/trophy state only
     updateAlmanacNotifDots();
@@ -5305,8 +5324,8 @@ function triggerMerchantDialogue(kind, trader) {
     activeMerchant = { kind, trader };
     byId('merchant-title').innerText = kind === 'skin' ? 'Dupe Trader' : 'Gold Trader';
     byId('merchant-subtitle').innerText = kind === 'skin'
-        ? "Spare skin dupes for a pick from today's stock - one is a Dupe Trader exclusive. Each pick's a one-time deal."
-        : "Gold for a pick from today's stock. Each pick's a one-time deal.";
+        ? "Trade spare skin dupes for a pick from today's stock!"
+        : "Trade gold for a pick from today's stock!";
     renderMerchantItems();
     byId('merchant-dialogue').style.display = 'block';
 }
@@ -5459,6 +5478,7 @@ updateGameModeButton();
 byId('go-shop-btn').addEventListener('click', toggleShop);
 byId('level-continue-btn').addEventListener('click', nextLevel);
 byId('almanac-corner-btn').addEventListener('click', toggleCornerRightIcon);
+byId('settings-info-btn').addEventListener('click', () => { byId('settings-modal').style.display = 'none'; toggleInfo(); });
 byId('tab-almanac-enemies').addEventListener('click', () => switchAlmanacTab('enemies'));
 byId('tab-almanac-items').addEventListener('click', () => switchAlmanacTab('items'));
 byId('tab-almanac-achievements').addEventListener('click', () => switchAlmanacTab('achievements'));

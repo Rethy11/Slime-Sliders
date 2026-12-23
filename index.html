@@ -573,6 +573,10 @@ h2 { margin-bottom: 20px; }
 #go-unlocks .achievement-icon-tile { width:34px; flex:none; cursor:default; }
 #go-items { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-size:.5rem; }
 /* Continue keeps 7/8 of the row, Share takes the last 1/8 */
+.item-tap { cursor:pointer; }
+#go-unlocks .item-tap .achievement-icon-tile { cursor:pointer; }
+/* The description pop-up has to sit above the level-complete and run summary screens */
+#almanac-detail-modal { z-index:80; }
 .rs-actions { display:flex; gap:6px; margin:12px 0 4px; }
 #rs-continue { background:var(--accent); flex:7 1 0; min-width:0; margin:0; padding:12px; font-size:.7rem; }
 #rs-share { background:#4caf50; flex:1 1 0; min-width:0; margin:0; padding:0; display:flex; align-items:center; justify-content:center; }
@@ -2673,7 +2677,8 @@ function updateItemsHUD() {
         if (!count) return;
         let def = roguelikeItemDefs[id];
         let div = document.createElement('div');
-        div.className = 'item-badge rarity-' + def.rarity;
+        div.className = 'item-badge item-tap rarity-' + def.rarity;
+        div.dataset.item = id;
         let img = document.createElement('img'); img.src = iconDataURL(id, 28); img.alt = def.name;
         div.appendChild(img);
         if (count > 1) {
@@ -2686,7 +2691,8 @@ function updateItemsHUD() {
     for (let i = 0; i < devilDealUsed; i++) {
         let def = roguelikeItemDefs.devildeal;
         let div = document.createElement('div');
-        div.className = 'item-badge rarity-' + def.rarity;
+        div.className = 'item-badge item-tap rarity-' + def.rarity;
+        div.dataset.item = 'devildeal';
         div.style.filter = 'grayscale(1)'; div.style.opacity = '0.5';
         let img = document.createElement('img'); img.src = iconDataURL('devildeal', 28); img.alt = def.name + ' (used)';
         div.appendChild(img);
@@ -2707,7 +2713,8 @@ function showLevelCompleteSynopsis() {
         let def = roguelikeItemDefs[id];
         if (!def) return;
         let div = document.createElement('div');
-        div.className = 'item-badge rarity-' + def.rarity;
+        div.className = 'item-badge item-tap rarity-' + def.rarity;
+        div.dataset.item = id;
         let img = document.createElement('img'); img.src = iconDataURL(id, 28); img.alt = def.name;
         div.appendChild(img);
         if (counts[id] > 1) {
@@ -5518,8 +5525,28 @@ byId('tab-almanac-enemies').addEventListener('click', () => switchAlmanacTab('en
 byId('tab-almanac-items').addEventListener('click', () => switchAlmanacTab('items'));
 byId('tab-almanac-achievements').addEventListener('click', () => switchAlmanacTab('achievements'));
 byId('settings-corner-btn').addEventListener('click', toggleSettings);
+// True when tapping an item mid-run is what paused the game, so closing the description should resume it
+let itemInfoPaused = false;
 byId('almanac-detail-close-btn').addEventListener('click', () => {
     byId('almanac-detail-modal').style.display = 'none';
+    // Stay paused if Settings, Shop, etc. were opened on top in the meantime; their own Close button resumes
+    let otherOpen = [...document.querySelectorAll('.modal')].some(m => m.style.display === 'block');
+    if (itemInfoPaused && gameState === 'paused' && !otherOpen) gameState = previousState;
+    itemInfoPaused = false;
+});
+// Tapping an item badge (HUD, level complete, run summary) or a run-summary unlock opens its description
+document.addEventListener('click', (e) => {
+    let el = e.target.closest('[data-item], [data-unlock]');
+    if (!el) return;
+    let key = el.dataset.unlock || 'runitem_' + el.dataset.item;
+    let id = key.slice(key.indexOf('_') + 1);
+    let a = key.startsWith('ach_') ? achievementDB.find(x => x.id === id) : null;
+    let def = a || (key.startsWith('runitem_') ? roguelikeItemDefs[id] : enemyDB[id]);
+    if (!def) return;
+    // Viewing it here counts like viewing it in the Almanac: clears its NEW badge
+    let seenKey = storage.get(key) === 'true' ? key.replace('_', '_seen_') : null;
+    if (gameState === 'playing') { previousState = gameState; gameState = 'paused'; itemInfoPaused = true; }
+    openAlmanacDetail(a ? iconDataURL(a.icon, 72) : iconDataURL(id, 40), def.name, def.desc, seenKey, null, a ? achievementRewardIconSrc(a.id) : null);
 });
 byId('item-preview-close-btn').addEventListener('click', () => {
     byId('item-preview-modal').style.display = 'none';
@@ -5676,7 +5703,7 @@ window.addEventListener('touchmove', handleMove, {passive: false}); window.addEv
 // Prevent double-tap-to-zoom (mobile browsers can trigger this on rapid taps over text/UI)
 let lastTapTime = 0;
 document.addEventListener('touchend', function(e) {
-    const interactive = e.target.closest('button, .inv-item, .shop-tab, .toggle-btn, [onclick]');
+    const interactive = e.target.closest('button, .inv-item, .shop-tab, .toggle-btn, [onclick], .item-tap');
     if (interactive) { lastTapTime = 0; return; }
     const now = Date.now();
     if (now - lastTapTime <= 350) {
@@ -5710,7 +5737,7 @@ function lionTapMove(e) {
 function lionTapEnd(e) {
     lionDragging = false;
     if (gameState !== 'playing' && !lionTutorialPause) return;
-    if (e.target && e.target.closest && e.target.closest('button, .inv-item, .shop-tab, .toggle-btn, [onclick]')) return;
+    if (e.target && e.target.closest && e.target.closest('button, .inv-item, .shop-tab, .toggle-btn, [onclick], .item-tap')) return;
     const t = e.changedTouches ? e.changedTouches[0] : e;
     let dx = t.clientX - lionTapStartX, dy = t.clientY - lionTapStartY;
     let moved = Math.hypot(dx, dy);
@@ -8612,7 +8639,7 @@ function renderUnlocks() {
     byId('go-unlocks').innerHTML = fresh.map(([key, label]) => {
         let a = achievementDB.find(x => 'ach_' + x.id === key);
         let medal = a ? `<div class="achievement-icon-tile"><img style="width:82%;height:82%" src="${iconDataURL(a.icon, 72)}" alt=""></div>` : '';
-        return `<div class="setting-item rs-row">${medal}<span>${label}</span></div>`;
+        return `<div class="setting-item rs-row item-tap" data-unlock="${key}">${medal}<span>${label}</span></div>`;
     }).join('') || '<div class="setting-item rs-row">Nothing new this run</div>';
 }
 function renderRunSummary() {
@@ -8627,7 +8654,7 @@ function renderRunSummary() {
         ['Puzzles solved', runStats.puzzles], ['Average stage grade', avg]]
         .map(r => `<div class="setting-item rs-row"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
     let ids = Object.keys(runItems).filter(id => runItems[id] > 0);
-    byId('go-items').innerHTML = ids.map(id => `<div class="item-badge rarity-${roguelikeItemDefs[id].rarity}" title="${roguelikeItemDefs[id].name}"><img src="${iconDataURL(id, 28)}" alt="${roguelikeItemDefs[id].name}">${runItems[id] > 1 ? `<span class="item-count">${runItems[id]}</span>` : ''}</div>`).join('') || 'No items';
+    byId('go-items').innerHTML = ids.map(id => `<div class="item-badge item-tap rarity-${roguelikeItemDefs[id].rarity}" data-item="${id}" title="${roguelikeItemDefs[id].name}"><img src="${iconDataURL(id, 28)}" alt="${roguelikeItemDefs[id].name}">${runItems[id] > 1 ? `<span class="item-count">${runItems[id]}</span>` : ''}</div>`).join('') || 'No items';
 }
 // Ends the run (the Devil Deal item is checked first); otherwise shows the game-over screen
 function triggerGameOver(reason) {

@@ -5201,7 +5201,7 @@ function toggleInfo() {
 }
 // The bottom-right corner icon does double duty: a "?" info button on the title screen, or an achievements trophy
 function toggleCornerRightIcon() {
-    if (gameState === 'title') toggleInfo(); else toggleAlmanac();
+    if (cornerIsInfo) toggleInfo(); else toggleAlmanac();
 }
 // Swaps the bottom-right corner icon's artwork between the "?" info glyph and the achievements trophy. isTitle true...
 // True while the bottom-right icon is the "?" info button (it starts that way on load)
@@ -10763,7 +10763,7 @@ function tPortalAsk(p) {
 function tRun(p) {
     if (tFadeDir || tFade) return; lastRunSide = p.side; tFadeDir = 1;
     tFadeCb = () => setTimeout(() => {
-        townActive = false; byId('town-hud').style.display = 'none';
+        townActive = false; byId('town-hud').style.display = 'none'; updateCornerRightIconForTitle(true);
         if (gameMode !== p.mode) { gameMode = p.mode; storage.set('landSlidersGameMode', p.mode); }
         levelPreGenerated = false; updateGameModeButton(); resetGame(); startGame();
     }, 0);
@@ -10828,6 +10828,7 @@ function tEditUI() {
     $('town-hanger').style.display = tDeco ? 'none' : 'flex'; $('town-pencil').style.display = tloc === 'home' && !tDeco ? 'flex' : 'none';
     $('town-coins').style.display = tDeco ? 'none' : 'block'; $('town-exit').style.display = $('town-save').style.display = tDeco ? 'block' : 'none';
     $('town-deco-bar').style.display = tDeco ? 'flex' : 'none';
+    $('almanac-corner-btn').style.display = tDeco ? 'none' : 'flex';
 }
 function tHud() { tEditUI(); }
 // Leaves home edit mode, optionally saving the draft furniture layout
@@ -10842,7 +10843,7 @@ function enterTown(first, side) {
     tDeco = false; tDraft = null; tZoom = 1; tCullEx = tCullEy = 0; tSel = null; tp.vx = tp.vy = 0; tp.jx = tp.jy = 0;
     if (first) { tloc = 'home'; tmap = buildInt('home'); tp.x = tmap.spawn.x; tp.y = tmap.spawn.y; }
     else { tloc = 'town'; tmap = townMap; tp.x = side === 'east' ? 1386 : -1386; tp.y = 0; }
-    tApply(tmap); tSnap(); tFade = 1; tFadeDir = -1; tHud();
+    tApply(tmap); tSnap(); tFade = 1; tFadeDir = -1; updateCornerRightIconForTitle(false); tHud();
 }
 // ---- Decorate mode (home): pick an owned piece, tap a hex floor tile to place it ----
 function decoBar() {

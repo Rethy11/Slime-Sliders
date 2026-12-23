@@ -3180,17 +3180,15 @@ function placeMemoryPuzzle(golden) {
     }
     return null;
 }
-// Defrost: a glacier over the goal (objective, with a guaranteed nearby fire powerup) or over a gold chest (golden)
+// Defrost: a glacier over the goal (objective, with a fire powerup guaranteed within 8 tiles) or over a gold chest (golden)
 function placeDefrostPuzzle(golden) {
     if (!golden) {
         let ga = pixelToAxial(goal.x, goal.y);
         let gt = hexTiles.get(hexKey(ga.q, ga.r));
         if (!gt) return null;
-        let fireTiles = landHexList.filter(t => isOpenLand(t) && hexDist(t, gt) >= 3 && hexDist(t, gt) <= 10);
-        if (!fireTiles.length) return null;
         let p = { kind: 'defrost', golden: false, solved: false, x: goal.x, y: goal.y, radius: 95, melt: 0, hit: 0, fireTimer: DEFROST_FIRE_RESPAWN, goalTile: gt };
-        spawnDefrostFire(p);
-        return p;
+        // The fire itself is placed once obstacles are in; only allow this puzzle if there is somewhere to put it
+        return defrostFireTiles(p).length ? p : null;
     }
     let tiles = landHexList.filter(puzzleTileOk);
     if (!tiles.length) return null;
@@ -3200,13 +3198,45 @@ function placeDefrostPuzzle(golden) {
     p.chest = spawnGoldChest(t.x, t.y, true);
     return p;
 }
-// Drops a fire-breath powerup within 10 tiles of the goal's glacier
-function spawnDefrostFire(p) {
-    let free = t => isOpenLand(t) && !trees.some(tr => dist(t.x, t.y, tr.x, tr.y) < tr.radius + 25);
-    let tiles = landHexList.filter(t => hexDist(t, p.goalTile) >= 3 && hexDist(t, p.goalTile) <= 10 && free(t));
-    if (!tiles.length) tiles = landHexList.filter(t => hexDist(t, p.goalTile) <= 10 && free(t)); // tiny map: allow closer tiles
+// True if art spanning halfW to each side, `up` above and `down` below (ox, oy) would touch a powerup centered on t
+function coversPowerup(t, ox, oy, halfW, up, down) {
+    return Math.abs(t.x - ox) < halfW + 22 && oy - up < t.y + 28 && oy + down > t.y - 28;
+}
+// Land tiles the glacier's fire can ever use: 2-8 tiles from the goal, never a hazard (including frozen-over ones)
+// or a rope bridge, and clear of everything that can't be moved out of the way
+function defrostFireTiles(p) {
+    return landHexList.filter(t => {
+        let d = hexDist(t, p.goalTile);
+        if (d < 2 || d > 8 || t.type !== 'land' || t.iceBridge || t.isBridge || t.hasFence || dist(t.x, t.y, 0, 0) < 120) return false;
+        return !(chest && coversPowerup(t, chest.x, chest.y, 25, 40, 30)) &&
+            !skeletonChests.some(c => coversPowerup(t, c.x, c.y, 25, 40, 30)) &&
+            !hives.some(h => coversPowerup(t, h.x, h.y, h.radius, h.radius + 10, h.radius)) &&
+            ![skinTrader, goldTrader].some(m => m && coversPowerup(t, m.x, m.y, 30, 40, 18)) &&
+            !(fishingScene && coversPowerup(t, fishingScene.x, fishingScene.y, 40, 40, 25)) &&
+            !docks.some(k => coversPowerup(t, k.x, k.y, 75, 20, 20));
+    });
+}
+// Drops the glacier's fire-breath powerup where nothing overlaps it. Call only after obstacles are placed.
+// canClear (level start only): if every spot is crowded, remove what's in the way so the fire is always there
+function spawnDefrostFire(p, canClear) {
+    // Trees are drawn well above their center, so they need a tall box
+    let onTree = (t, o) => coversPowerup(t, o.x, o.y, o.radius * 1.1, o.radius * 1.6, o.radius);
+    let onLoose = (t, o) => !o.collected && coversPowerup(t, o.x, o.y, o.radius, o.radius + 6, o.radius + 6);
+    let base = defrostFireTiles(p);
+    let tiles = base.filter(t => !trees.some(o => onTree(t, o)) && !items.some(o => onLoose(t, o)) && !powerups.some(o => onLoose(t, o)));
+    if (!tiles.length) { if (!canClear) return false; tiles = base; }
     if (!tiles.length) return false;
+    // 3+ tiles away when possible, so it isn't sitting right against the ice
+    let far = tiles.filter(t => hexDist(t, p.goalTile) >= 3);
+    if (far.length) tiles = far;
     let t = tiles[Math.floor(Math.random() * tiles.length)];
+    if (canClear) {
+        trees = trees.filter(o => !onTree(t, o));
+        levelCoinsPossible -= items.filter(o => onLoose(t, o)).length;
+        items = items.filter(o => !onLoose(t, o));
+        powerups = powerups.filter(o => !onLoose(t, o));
+        buildTreeGrid();
+    }
     powerups.push({ x: t.x, y: t.y, radius: 20, typeId: 'fire', collected: false, spawnSeed: Math.random() * 1000, defrost: true });
     return true;
 }
@@ -3920,6 +3950,8 @@ function generateLevel() {
         let pos = getValidSpawn(200, 20);
         powerups.push({ x: pos.x, y: pos.y, radius: 20, typeId: powerupTypes[Math.floor(Math.random() * powerupTypes.length)].id, collected: false, spawnSeed: Math.random()*1000 });
     }
+    // Glacier objective: its fire goes in last, so no obstacle, coin or other powerup ends up on top of it
+    if (puzzle && puzzle.kind === 'defrost' && !puzzle.golden) spawnDefrostFire(puzzle, true);
     showObjectiveTagline();
     updateHUD();
     updateItemsHUD();

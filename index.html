@@ -562,27 +562,43 @@ h2 { margin-bottom: 20px; }
 .tchip { padding:8px 10px; border:none; border-radius:6px; background:#6c7a89; color:#fff; font:inherit; font-size:.55rem; cursor:pointer; }
 .tchip.on { background:var(--accent); }
 #run-summary { display:none; position:absolute; inset:0; z-index:60; align-items:center; justify-content:center; background:rgba(15,30,20,.7); backdrop-filter:blur(4px); }
-#run-summary .rs-box { display:block; position:static; transform:none; max-width:340px; max-height:82%; padding:16px; }
-.rs-box h2 { font-size:1rem; margin-bottom:10px; }
-.rs-box h3 { font-size:.6rem; color:#9b59b6; text-transform:uppercase; letter-spacing:.5px; margin:14px 0 8px; }
-#rs-reason { font-size:.55rem; color:#ffcf33; font-weight:bold; margin-bottom:10px; line-height:1.6; }
+#run-summary .rs-box { display:flex; flex-direction:column; position:static; transform:none; width:92%; max-width:420px; max-height:94%; padding:16px; overflow:hidden; }
+/* Only the middle scrolls, so Continue and Share are always on screen */
+#rs-scroll { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; touch-action:pan-y; }
+.rs-actions, #rs-share-msg { flex:none; }
+/* More than three unlocks: two and a half rows show (height set by fitRunSummary) */
+#go-unlocks { overflow-y:auto; touch-action:pan-y; }
+/* Fades the bottom edge while there is more to scroll to */
+#run-summary .more-below { -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 30px), transparent); mask-image:linear-gradient(to bottom, #000 calc(100% - 30px), transparent); }
+.rs-box h2 { font-size:1.25rem; margin-bottom:10px; }
+.rs-box h3 { font-size:.75rem; color:#9b59b6; text-transform:uppercase; letter-spacing:.5px; margin:14px 0 8px; }
+#rs-reason { font-size:.7rem; color:#ffcf33; font-weight:bold; margin-bottom:10px; line-height:1.6; }
 #go-stats, #go-unlocks { display:flex; flex-direction:column; gap:4px; }
-#run-summary .rs-row { gap:10px; margin:0; padding:8px 10px; font-size:.5rem; line-height:1.6; }
+#run-summary .rs-row { gap:10px; margin:0; padding:clamp(4px, 1vh, 8px) 10px; font-size:.65rem; line-height:1.6; }
 .rs-row b { color:#ffcf33; text-align:right; }
 #run-summary #go-unlocks .rs-row { justify-content:flex-start; }
 #go-unlocks .achievement-icon-tile { width:34px; flex:none; cursor:default; }
-#go-items { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-size:.5rem; }
+#go-items { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-size:.65rem; }
+#go-items .item-count { font-size:.65rem; }
 /* Continue keeps 7/8 of the row, Share takes the last 1/8 */
 .item-tap { cursor:pointer; }
 #go-unlocks .item-tap .achievement-icon-tile { cursor:pointer; }
 /* The description pop-up has to sit above the level-complete and run summary screens */
 #almanac-detail-modal { z-index:80; }
 .rs-actions { display:flex; gap:6px; margin:12px 0 4px; }
-#rs-continue { background:var(--accent); flex:7 1 0; min-width:0; margin:0; padding:12px; font-size:.7rem; }
+#rs-continue { background:var(--accent); flex:7 1 0; min-width:0; margin:0; padding:12px; font-size:.85rem; }
 #rs-share { background:#4caf50; flex:1 1 0; min-width:0; margin:0; padding:0; display:flex; align-items:center; justify-content:center; }
 #rs-share svg { width:18px; height:18px; flex:none; pointer-events:none; }
-#rs-share-msg { font-size:.5rem; color:#ffcf33; line-height:1.6; margin-top:10px; }
+#rs-share-msg { font-size:.65rem; color:#ffcf33; line-height:1.6; margin-top:10px; }
 #rs-share-msg:empty { display:none; }
+/* Shorter screens: tighten the vertical spacing so the unlocks stay in view above Continue */
+@media (max-height:780px) {
+    #run-summary .rs-box { padding:12px; }
+    #run-summary .rs-row { padding:3px 10px; line-height:1.35; }
+    #run-summary h2, #rs-reason { margin-bottom:6px; }
+    #run-summary h3 { margin:8px 0 5px; }
+    #run-summary .rs-actions { margin:8px 0 0; }
+}
 </style></head>
 <body>
     <!-- One-time boot overlay: tap fades to black, then the ported (unaltered) developer splash plays -->
@@ -610,10 +626,12 @@ h2 { margin-bottom: 20px; }
         </div>
     </div>
     <div id="run-summary"><div class="modal rs-box">
-        <h2 style="color:#ff477e">Run Summary</h2><p id="rs-reason"></p>
-        <div id="go-stats"></div>
-        <h3>Items Collected</h3><div id="go-items"></div>
-        <h3>Unlocked</h3><div id="go-unlocks"></div>
+        <div id="rs-scroll">
+            <h2 style="color:#ff477e">Run Summary</h2><p id="rs-reason"></p>
+            <div id="go-stats"></div>
+            <h3>Items Collected</h3><div id="go-items"></div>
+            <h3>Unlocked</h3><div id="go-unlocks"></div>
+        </div>
         <div class="rs-actions">
             <button id="rs-continue" class="menu-btn">Continue</button>
             <button id="rs-share" class="menu-btn" aria-label="Share run"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 11v9h14v-9"/></svg></button>
@@ -5609,6 +5627,9 @@ async function captureRunImage() {
                 card.style.maxHeight = 'none';
                 card.style.overflow = 'visible';
                 card.style.animation = 'none';
+                doc.querySelectorAll('#rs-scroll, #go-unlocks').forEach(el => {
+                    el.style.maxHeight = 'none'; el.style.overflow = 'visible'; el.classList.remove('more-below');
+                });
                 doc.querySelector('.rs-actions').style.display = 'none';
                 doc.getElementById('rs-share-msg').style.display = 'none';
             }
@@ -5620,6 +5641,20 @@ async function captureRunImage() {
         return null;
     }
 }
+// Fades the bottom of a scrollable area for as long as there is more below
+function updateScrollFade(el) {
+    el.classList.toggle('more-below', el.scrollHeight - el.clientHeight - el.scrollTop > 2);
+}
+// Limits the unlock list to two and a half rows when it has more than three, then refreshes the fades
+function fitRunSummary() {
+    let list = byId('go-unlocks'), rows = list.children;
+    list.style.maxHeight = '';
+    if (rows.length > 3) list.style.maxHeight = (rows[2].offsetTop - rows[0].offsetTop + rows[2].offsetHeight / 2) + 'px';
+    updateScrollFade(list);
+    updateScrollFade(byId('rs-scroll'));
+}
+['rs-scroll', 'go-unlocks'].forEach(id => byId(id).addEventListener('scroll', e => updateScrollFade(e.currentTarget)));
+window.addEventListener('resize', () => { if (byId('run-summary').style.display === 'flex') fitRunSummary(); });
 // Captured as soon as the summary opens: browsers only allow the share sheet shortly after a tap
 function prepareShareImage() {
     byId('rs-share-msg').textContent = '';
@@ -8746,7 +8781,8 @@ function triggerGameOver(reason) {
         byId('rs-reason').innerText = byId('death-reason').innerText;
         goScreenEl.style.display = 'none';
         byId('run-summary').style.display = 'flex';
-        byId('run-summary').firstElementChild.scrollTop = 0;
+        byId('rs-scroll').scrollTop = byId('go-unlocks').scrollTop = 0;
+        fitRunSummary();
         prepareShareImage();
     }
 }

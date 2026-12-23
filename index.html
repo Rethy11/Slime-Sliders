@@ -559,6 +559,18 @@ h2 { margin-bottom: 20px; }
 .tchip.dec .cnt { position:absolute; right:-5px; bottom:-5px; background:#ffd700; color:#000; font-size:.5rem; line-height:1; padding:3px 5px; border-radius:6px; pointer-events:none; }
 .tchip { padding:8px 10px; border:none; border-radius:6px; background:#6c7a89; color:#fff; font:inherit; font-size:.55rem; cursor:pointer; }
 .tchip.on { background:var(--accent); }
+#run-summary { display:none; position:absolute; inset:0; z-index:60; align-items:center; justify-content:center; background:rgba(15,30,20,.7); backdrop-filter:blur(4px); }
+#run-summary .rs-box { display:block; position:static; transform:none; max-width:340px; max-height:82%; padding:16px; }
+.rs-box h2 { font-size:1rem; margin-bottom:10px; }
+.rs-box h3 { font-size:.6rem; color:#9b59b6; text-transform:uppercase; letter-spacing:.5px; margin:14px 0 8px; }
+#rs-reason { font-size:.55rem; color:#ffcf33; font-weight:bold; margin-bottom:10px; line-height:1.6; }
+#go-stats, #go-unlocks { display:flex; flex-direction:column; gap:4px; }
+#run-summary .rs-row { gap:10px; margin:0; padding:8px 10px; font-size:.5rem; line-height:1.6; }
+.rs-row b { color:#ffcf33; text-align:right; }
+#run-summary #go-unlocks .rs-row { justify-content:flex-start; }
+#go-unlocks .achievement-icon-tile { width:34px; flex:none; cursor:default; }
+#go-items { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-size:.5rem; }
+#rs-continue { background:var(--accent); min-width:0; width:100%; margin:12px 0 4px; padding:12px; font-size:.7rem; }
 </style></head>
 <body>
     <!-- One-time boot overlay: tap fades to black, then the ported (unaltered) developer splash plays -->
@@ -585,6 +597,13 @@ h2 { margin-bottom: 20px; }
             <button id="go-shop-btn" class="menu-btn" style="background: #ffd700; color: #000;">Shop</button>
         </div>
     </div>
+    <div id="run-summary"><div class="modal rs-box">
+        <h2 style="color:#ff477e">Run Summary</h2><p id="rs-reason"></p>
+        <div id="go-stats"></div>
+        <h3>Items Collected</h3><div id="go-items"></div>
+        <h3>Unlocked</h3><div id="go-unlocks"></div>
+        <button id="rs-continue" class="menu-btn">Continue</button>
+    </div></div>
     <canvas id="gameCanvas"></canvas>
     <div id="hazard-vignette"></div>
     <div id="hazard-warning">HAZARD</div>
@@ -1336,6 +1355,9 @@ let docks = [];
 let activeMerchant = null;
 // Roguelite run-items state: items acquired from chests/mimics that persist and stack for the duration of a run
 let runItems = {};
+// Whole-run tallies for the game-over screen
+function newRunStats() { return { time: 0, enemies: 0, bosses: 0, coins: 0, puzzles: 0, grades: [], before: null }; }
+let runStats = newRunStats();
 // Which boss ids have already handed out their unique mythic item this run - reset in resetGame()
 let bossItemsAwarded = {};
 let companions = [];
@@ -2384,7 +2406,7 @@ function grantGold(amount) {
     let stacks = runItems.greedy || 0;
     let multiplier = 1 + Math.log(stacks + 1) / Math.log(4);
     let gained = Math.round(amount * multiplier);
-    totalCoins += gained;
+    totalCoins += gained; runStats.coins += gained;
     return gained;
 }
 // Collision radius for an item type
@@ -2826,6 +2848,7 @@ function destroyEnemyByIndex(idx, coinRange) {
     if (e.type === 'mimic') grantRoguelikeItem(rollRoguelikeItem());
     enemies.splice(idx, 1); screenShake = Math.max(screenShake, 6);
     levelEnemiesKilled++;
+    if (e.isBoss) runStats.bosses++; else runStats.enemies++;
     storage.set('totalEnemyKills', (parseInt(storage.get('totalEnemyKills')) || 0) + 1);
     checkAchievements();
 }
@@ -5498,6 +5521,10 @@ document.querySelectorAll('.close-modal-btn').forEach(btn => {
         if (gameState === 'paused') gameState = previousState;
     });
 });
+byId('rs-continue').addEventListener('click', () => {
+    byId('run-summary').style.display = 'none';
+    if (!maybeShowDailyReward(true)) byId('game-over-screen').style.display = 'flex';
+});
 byId('go-play-again').addEventListener('click', () => { byId('game-over-screen').style.display = 'none'; resetGame(); startGame(); });
 byId('go-main-menu').addEventListener('click', () => { byId('game-over-screen').style.display = 'none'; updateCornerRightIconForTitle(true); resetGame(); gameState = 'title'; updateGameModeButton(); enterTown(true); });  // true = start inside the house
 byId('music-slider').addEventListener('input', e => { userSettings.musicVol = parseFloat(e.target.value); storage.set('ls_music', userSettings.musicVol); if (musicGainMaster) musicGainMaster.gain.value = userSettings.musicVol; initAudio(); });
@@ -6328,6 +6355,8 @@ function update() {
                 if (levelTitleEl) levelTitleEl.innerText = isSurvivalLevel ? 'You Survived!' : 'Level Complete!';
                 showLevelCompleteSynopsis();
                 updateHUD(); playSFX('powerup_pickup'); byId('level-modal').style.display = 'block';
+                runStats.grades.push(calculateLevelGrade().pct);
+                if (objective && objective.type === 'puzzle') runStats.puzzles++;
                 runLevelCompleteSequence();
             }
         }
@@ -8432,7 +8461,7 @@ function drawRedPointer(ctx, x, y) {
 function startGame() {
     byId('ui-layer').style.display = 'block';
     updateCornerRightIconForTitle(false);
-    gameState = 'playing'; camera.x = player.worldX - canvas.width / 2;
+    gameState = 'playing'; if (!runStats.before) runStats.before = unlockedNow(); camera.x = player.worldX - canvas.width / 2;
     camera.y = player.worldY - canvas.height / 2;
     camera.prevX = camera.x; camera.prevY = camera.y;
     // Unlock/build the audio graph directly off this click, then load the level's own track straight away
@@ -8453,7 +8482,7 @@ function resetGame() {
     player.activePowerup = null; player.powerupDuration = 0; player.powerupTimeLeft = 0; player.spikesTimer = 0;
     projectiles = []; icicles = []; flameParticles = []; iceBlocks = [];
     splashes = []; leaves = []; screenShake = 0; hives = [];
-    runItems = {}; bossItemsAwarded = {}; companions = []; royalJellySlimes = []; frozenHazardTiles = []; playerTrail = []; shurikenSpin = 0; skeletonChests = []; plasmaBeamFX = [];
+    runItems = {}; runStats = newRunStats(); bossItemsAwarded = {}; companions = []; royalJellySlimes = []; frozenHazardTiles = []; playerTrail = []; shurikenSpin = 0; skeletonChests = []; plasmaBeamFX = [];
     player.plasmaTimer = 0; player.invulnerableTimer = 0; player.wilkshirianTimer = 0; player.spectreBoostTimer = 0; player.mythicTimers = {};
     player.lionRingCharge = 0; player.lionAimTimer = 0; player.lionAimMax = 0; player.lionAimAngle = 0; player.lionAimTargetAngle = 0;
     player.lionDashTimer = 0;
@@ -8477,6 +8506,43 @@ function resetGame() {
     musicSped = false;
     if (domRefs.timeCountdown) domRefs.timeCountdown.style.display = 'none';
     updateHazardVignette(0);
+}
+let runClock = performance.now();
+setInterval(() => {
+    let now = performance.now();
+    if (gameState === 'playing' && !document.hidden) runStats.time += now - runClock;
+    runClock = now;
+}, 250);
+// Everything unlockable that the player owns right now, as [key, label]
+function unlockedNow() {
+    let list = achievementDB.map(a => ['ach_' + a.id, 'Achievement: ' + a.name])
+        .concat(Object.keys(roguelikeItemDefs).map(id => ['runitem_' + id, 'Item log: ' + roguelikeItemDefs[id].name]))
+        .concat(Object.keys(enemyDB).map(id => ['almanac_' + id, 'Enemy log: ' + enemyDB[id].name]));
+    return list.filter(x => storage.get(x[0]) === 'true');
+}
+// Call after the killer's almanac entry can be unlocked
+function renderUnlocks() {
+    let had = new Set((runStats.before || []).map(x => x[0]));
+    let fresh = unlockedNow().filter(x => !had.has(x[0]));
+    byId('go-unlocks').innerHTML = fresh.map(([key, label]) => {
+        let a = achievementDB.find(x => 'ach_' + x.id === key);
+        let medal = a ? `<div class="achievement-icon-tile"><img style="width:82%;height:82%" src="${iconDataURL(a.icon, 72)}" alt=""></div>` : '';
+        return `<div class="setting-item rs-row">${medal}<span>${label}</span></div>`;
+    }).join('') || '<div class="setting-item rs-row">Nothing new this run</div>';
+}
+function renderRunSummary() {
+    let secs = Math.floor(runStats.time / 1000), g = runStats.grades, avg = 'No stage cleared';
+    if (g.length) {
+        let pct = Math.round(g.reduce((a, b) => a + b, 0) / g.length);
+        let letter = pct >= 100 ? 'A+' : pct >= 81 ? 'A' : pct >= 61 ? 'B' : pct >= 41 ? 'C' : pct >= 31 ? 'D' : 'F';
+        avg = `${letter} (${pct}%)`;
+    }
+        byId('go-stats').innerHTML = [['Mode', gameMode === 'endless' ? 'Endless' : 'Classic'], ['Level reached', level], ['Time alive', `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`],
+        ['Enemies defeated', runStats.enemies], ['Bosses defeated', runStats.bosses], ['Coins earned', runStats.coins],
+        ['Puzzles solved', runStats.puzzles], ['Average stage grade', avg]]
+        .map(r => `<div class="setting-item rs-row"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
+    let ids = Object.keys(runItems).filter(id => runItems[id] > 0);
+    byId('go-items').innerHTML = ids.map(id => `<div class="item-badge rarity-${roguelikeItemDefs[id].rarity}" title="${roguelikeItemDefs[id].name}"><img src="${iconDataURL(id, 28)}" alt="${roguelikeItemDefs[id].name}">${runItems[id] > 1 ? `<span class="item-count">${runItems[id]}</span>` : ''}</div>`).join('') || 'No items';
 }
 // Ends the run (the Devil Deal item is checked first); otherwise shows the game-over screen
 function triggerGameOver(reason) {
@@ -8510,6 +8576,7 @@ function triggerGameOver(reason) {
         storage.set('ach_sometimes_in_life', 'true');
         showAchievementPopup();
     }
+    renderRunSummary();
     byId('go-level').innerText = level;
     byId('go-best').innerText = (gameMode === 'endless') ? bestEndlessLevel : highestLevel;
     // The story ending's game over gets a solid black backdrop instead of the usual dark-green/blurred one
@@ -8530,7 +8597,13 @@ function triggerGameOver(reason) {
         unlockAlmanacEntry(reason);
     }
     // Today's daily reward (if unclaimed) shows first; the game-over screen appears once it's closed
-    if (reason !== 'story' && maybeShowDailyReward(true)) goScreenEl.style.display = 'none';
+    if (reason !== 'story') {
+        renderUnlocks();
+        byId('rs-reason').innerText = byId('death-reason').innerText;
+        goScreenEl.style.display = 'none';
+        byId('run-summary').style.display = 'flex';
+        byId('run-summary').firstElementChild.scrollTop = 0;
+    }
 }
 // ===== Daily rewards =====
 // 7-day cycle: six coin payouts, then a free legendary (rare) skin that is picked at random for each week

@@ -24,6 +24,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <!-- Space Grotesk (weight 600) is pulled in solely for the ported developer/studio splash below -->
     <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+    <!-- Used by the run summary Share button to screenshot the card -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
     <link rel="stylesheet" href="themes/legendary-onebit.css">
     <link rel="stylesheet" href="themes/legendary-corrupted.css"><style>
 :root {
@@ -570,7 +572,13 @@ h2 { margin-bottom: 20px; }
 #run-summary #go-unlocks .rs-row { justify-content:flex-start; }
 #go-unlocks .achievement-icon-tile { width:34px; flex:none; cursor:default; }
 #go-items { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-size:.5rem; }
-#rs-continue { background:var(--accent); min-width:0; width:100%; margin:12px 0 4px; padding:12px; font-size:.7rem; }
+/* Continue keeps 7/8 of the row, Share takes the last 1/8 */
+.rs-actions { display:flex; gap:6px; margin:12px 0 4px; }
+#rs-continue { background:var(--accent); flex:7 1 0; min-width:0; margin:0; padding:12px; font-size:.7rem; }
+#rs-share { background:#4caf50; flex:1 1 0; min-width:0; margin:0; padding:0; display:flex; align-items:center; justify-content:center; }
+#rs-share svg { width:18px; height:18px; flex:none; pointer-events:none; }
+#rs-share-msg { font-size:.5rem; color:#ffcf33; line-height:1.6; margin-top:10px; }
+#rs-share-msg:empty { display:none; }
 </style></head>
 <body>
     <!-- One-time boot overlay: tap fades to black, then the ported (unaltered) developer splash plays -->
@@ -602,7 +610,11 @@ h2 { margin-bottom: 20px; }
         <div id="go-stats"></div>
         <h3>Items Collected</h3><div id="go-items"></div>
         <h3>Unlocked</h3><div id="go-unlocks"></div>
-        <button id="rs-continue" class="menu-btn">Continue</button>
+        <div class="rs-actions">
+            <button id="rs-continue" class="menu-btn">Continue</button>
+            <button id="rs-share" class="menu-btn" aria-label="Share run"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 11v9h14v-9"/></svg></button>
+        </div>
+        <div id="rs-share-msg" role="status"></div>
     </div></div>
     <canvas id="gameCanvas"></canvas>
     <div id="hazard-vignette"></div>
@@ -5521,6 +5533,79 @@ document.querySelectorAll('.close-modal-btn').forEach(btn => {
         if (gameState === 'paused') gameState = previousState;
     });
 });
+// ---- Run summary sharing: result image + game link ----
+const SHARE_URL = 'https://rethy11.github.io/Slime-Sliders/';
+let shareImage = Promise.resolve(null), shareBusy = false, shareMsgTimeout = null;
+// Screenshots the whole summary card (including anything scrolled out of view), minus the buttons
+async function captureRunImage() {
+    if (!window.html2canvas) return null;
+    try {
+        if (document.fonts) await document.fonts.ready;
+        const shot = await html2canvas(byId('run-summary').firstElementChild, {
+            backgroundColor: '#2b2d42', scale: 2, logging: false,
+            ignoreElements: el => el.id === 'gameCanvas',
+            // Only the copy html2canvas makes is changed; the live card is untouched
+            onclone: (doc, card) => {
+                card.parentElement.style.alignItems = 'flex-start';
+                card.style.maxHeight = 'none';
+                card.style.overflow = 'visible';
+                card.style.animation = 'none';
+                doc.querySelector('.rs-actions').style.display = 'none';
+                doc.getElementById('rs-share-msg').style.display = 'none';
+            }
+        });
+        const blob = await new Promise(res => shot.toBlob(res, 'image/png'));
+        return blob ? new File([blob], 'slime-sliders-run.png', { type: 'image/png' }) : null;
+    } catch (e) {
+        console.warn('Screenshot capture failed, sharing link only', e);
+        return null;
+    }
+}
+// Captured as soon as the summary opens: browsers only allow the share sheet shortly after a tap
+function prepareShareImage() {
+    byId('rs-share-msg').textContent = '';
+    shareImage = new Promise(res => setTimeout(res, 150)).then(captureRunImage);
+}
+function shareFeedback(msg) {
+    clearTimeout(shareMsgTimeout);
+    byId('rs-share-msg').textContent = msg;
+    byId('rs-share-msg').scrollIntoView({ block: 'nearest' });
+    shareMsgTimeout = setTimeout(() => { byId('rs-share-msg').textContent = ''; }, 1700);
+}
+// Native share with image, then without it, then copy the link
+async function shareRun() {
+    if (shareBusy) return;
+    shareBusy = true;
+    playSFX('click');
+    try {
+        const mode = gameMode === 'endless' ? 'Endless' : 'Classic';
+        const data = { title: 'Slime Sliders', text: `I reached Level ${level} in Slime Sliders (${mode} mode). Can you beat it?`, url: SHARE_URL };
+        // Don't hang on a slow capture; fall back to sharing without the image
+        const image = await Promise.race([shareImage, new Promise(res => setTimeout(() => res(null), 2000))]);
+        const withFile = image && navigator.canShare && navigator.canShare({ files: [image] });
+        if (navigator.share) {
+            try {
+                await navigator.share(withFile ? { ...data, files: [image] } : data);
+                return;
+            } catch (e) {
+                if (e && e.name === 'AbortError') return; // player closed the share sheet
+                if (withFile) {
+                    try { await navigator.share(data); return; }
+                    catch (e2) { if (e2 && e2.name === 'AbortError') return; }
+                }
+            }
+        }
+        try {
+            await navigator.clipboard.writeText(SHARE_URL);
+            shareFeedback('Link copied!');
+        } catch (e) {
+            shareFeedback('Copy failed');
+        }
+    } finally {
+        shareBusy = false;
+    }
+}
+byId('rs-share').addEventListener('click', shareRun);
 byId('rs-continue').addEventListener('click', () => {
     byId('run-summary').style.display = 'none';
     if (!maybeShowDailyReward(true)) byId('game-over-screen').style.display = 'flex';
@@ -8603,6 +8688,7 @@ function triggerGameOver(reason) {
         goScreenEl.style.display = 'none';
         byId('run-summary').style.display = 'flex';
         byId('run-summary').firstElementChild.scrollTop = 0;
+        prepareShareImage();
     }
 }
 // ===== Daily rewards =====

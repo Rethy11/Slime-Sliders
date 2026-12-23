@@ -38,8 +38,9 @@
         }
     }
 
+    // warningOnly: draws the landing circle but never kills by itself - only touching his body does
     function bossTelegraphAoe(e, x, y, radius, delayFrames) {
-        bossTelegraphs.push({ x, y, radius, timer: delayFrames, duration: delayFrames, bossId: e.bossId });
+        bossTelegraphs.push({ x, y, radius, timer: delayFrames, duration: delayFrames, bossId: e.bossId, warningOnly: true });
     }
 
     // ---- King Slime's attack data (stats + attacks) ----
@@ -51,10 +52,10 @@
                 name: 'Slime Split', telegraph: 70, duration: 20, cooldown: 150,
                 exec: (e) => { playSFX('enemy_hit'); bossFireRadial(e, 5, 3.2, 8); screenShake = Math.max(screenShake, 6); }
             },
-            { // Bounce Slam - jumps then slams down with a telegraphed shockwave AOE
+            { // Bounce Slam - jumps to the marked spot; only his body hurts
                 name: 'Bounce Slam', telegraph: 55, duration: 40, cooldown: 160,
-                exec: (e) => { e.slamTargetX = player.worldX; e.slamTargetY = player.worldY; bossTelegraphAoe(e, e.slamTargetX, e.slamTargetY, 90, 40); },
-                tick: (e) => { let t = e.stateTimer / 40; e.x += (e.slamTargetX - e.x) * 0.06; e.y += (e.slamTargetY - e.y) * 0.06; if (e.stateTimer === 39) { screenShake = Math.max(screenShake, 10); playSFX('enemy_hit'); } }
+                exec: (e) => { e.slamTargetX = player.worldX; e.slamTargetY = player.worldY; bossTelegraphAoe(e, e.slamTargetX, e.slamTargetY, e.radius, 40); },
+                tick: (e) => { let k = Math.max(0.06, 1 / Math.max(1, 39 - e.stateTimer)); e.x += (e.slamTargetX - e.x) * k; e.y += (e.slamTargetY - e.y) * k; if (e.stateTimer === 39) { screenShake = Math.max(screenShake, 10); playSFX('enemy_hit'); } }
             },
             { // Sticky Spit - 3-shot aimed spread
                 name: 'Sticky Spit', telegraph: 60, duration: 15, cooldown: 130,

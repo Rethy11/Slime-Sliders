@@ -3410,6 +3410,8 @@ function updatePuzzles() {
         if (puzzle.kind === 'cover') updateCover(puzzle);
         else if (puzzle.kind === 'memory') updateMemory(puzzle);
         else updateDefrost(puzzle);
+        // Run summary: count each puzzle (objective or golden chest) once, the moment it's solved
+        if (!puzzle.counted && puzzleSolved()) { puzzle.counted = true; runStats.puzzles++; }
     }
     // Gold chest pickup
     for (let gc of goldChests) {
@@ -6553,7 +6555,6 @@ function update() {
                 showLevelCompleteSynopsis();
                 updateHUD(); playSFX('powerup_pickup'); byId('level-modal').style.display = 'block';
                 runStats.grades.push(calculateLevelGrade().pct);
-                if (objective && objective.type === 'puzzle') runStats.puzzles++;
                 runLevelCompleteSequence();
             }
         }
@@ -8732,7 +8733,7 @@ function renderRunSummary() {
     if (g.length) {
         let pct = Math.round(g.reduce((a, b) => a + b, 0) / g.length);
         let letter = pct >= 100 ? 'A+' : pct >= 81 ? 'A' : pct >= 61 ? 'B' : pct >= 41 ? 'C' : pct >= 31 ? 'D' : 'F';
-        avg = `${letter} (${pct}%)`;
+        avg = letter;
     }
         byId('go-stats').innerHTML = [['Mode', gameMode === 'endless' ? 'Endless' : 'Classic'], ['Level reached', level], ['Time alive', `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`],
         ['Enemies defeated', runStats.enemies], ['Bosses defeated', runStats.bosses], ['Coins earned', runStats.coins],

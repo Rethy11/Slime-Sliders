@@ -189,6 +189,13 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 #lion-tutorial-popup { position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%) scale(0.6); display: none; opacity: 0; background: rgba(0,0,0,0.82); color: #ff3b52; padding: 18px 32px; border-radius: 16px; border: 3px solid #ff3b52; font-size: 1.3rem; font-weight: bold; text-shadow: 0 0 8px #000; z-index: 60; pointer-events: none; text-align: center; transition: opacity 0.3s ease, transform 0.3s ease; }
 #lion-tutorial-popup.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 #lion-tutorial-popup .lion-tutorial-sub { display: block; font-size: 0.8rem; font-weight: normal; margin-top: 6px; opacity: 0.85; }
+/* Low Power Mode warning: full-screen so nothing underneath can be touched while the game is paused */
+#low-power-warning { position: fixed; inset: 0; z-index: 9990; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(10, 22, 14, 0.75); }
+#low-power-warning.show { display: flex; }
+.low-power-box { background: #2b2d42; color: #fff; border: 3px solid #ffcf33; border-radius: 16px; padding: 24px 20px; width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; text-align: center; touch-action: pan-y; }
+.low-power-box h2 { color: #ffcf33; font-size: 0.95rem; line-height: 1.6; margin-bottom: 16px; }
+.low-power-box p { font-size: 0.6rem; line-height: 2; margin-bottom: 14px; }
+#low-power-dismiss { background: var(--accent); color: #fff; border: none; border-radius: 6px; font: inherit; font-size: 0.8rem; padding: 14px 30px; cursor: pointer; }
 /* Corrupted Data's color-invert filter now lives in themes/legendary-corrupted.css */
 #secret-unlock-toast {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0.7);
@@ -671,6 +678,17 @@ h2 { margin-bottom: 20px; }
     <button id="almanac-corner-btn" class="corner-icon" style="display:none"><img class="icon-img" id="almanac-icon-img" style="width:1.6rem;height:1.6rem;" alt=""><span class="notif-dot" id="almanac-corner-dot"></span></button>
     <div id="unlock-popup"><img class="icon-img" id="unlock-star-l" style="width:1em;height:1em;" alt=""> <span id="unlock-popup-text">New Enemy Entry Unlocked!</span> <img class="icon-img" id="unlock-star-r" style="width:1em;height:1em;" alt=""></div>
     <div id="lion-tutorial-popup"><span id="lion-tutorial-text"></span><span id="lion-tutorial-sub" class="lion-tutorial-sub">Double tap to continue</span></div>
+    <div id="low-power-warning" role="alertdialog" aria-modal="true" aria-labelledby="low-power-title" aria-describedby="low-power-desc">
+        <div class="low-power-box">
+            <h2 id="low-power-title">Low Power Mode Detected</h2>
+            <div id="low-power-desc">
+                <p>Your device appears to be in Low Power Mode or a similar power-saving setting.</p>
+                <p>The game is still playable, but Slime Sliders is built to be very fluid and touch responsive, so your experience will be impacted.</p>
+                <p>For the smoothest slides, turn Low Power Mode off.</p>
+            </div>
+            <button id="low-power-dismiss" type="button">Got it</button>
+        </div>
+    </div>
     <div id="shop-modal" class="modal">
         <div class="modal-header">
             <h2>Skin Shop</h2>
@@ -8689,7 +8707,7 @@ function resetGame() {
 let runClock = performance.now();
 setInterval(() => {
     let now = performance.now();
-    if (gameState === 'playing' && !document.hidden) runStats.time += now - runClock;
+    if (gameState === 'playing' && !document.hidden && !lowPower.open) runStats.time += now - runClock;
     runClock = now;
 }, 250);
 // Everything unlockable that the player owns right now, as [key, label]
@@ -9217,6 +9235,66 @@ function renderPixelated() {
     displayCtx.clearRect(0, 0, displayCanvas.width, displayCanvas.height);
     displayCtx.drawImage(pixelCanvas, 0, 0, pixelCanvas.width, pixelCanvas.height, 0, 0, displayCanvas.width, displayCanvas.height);
 }
+// ---- Low Power Mode warning ----
+// Browsers don't expose Low Power Mode, so it's inferred from what it does to the game loop: frames arrive at a
+// steady ~30Hz even though each one costs little to produce (a device that is merely struggling has expensive or uneven frames)
+const LOW_POWER = {
+    sampleSize: 60,      // rolling window of frames (~2s at 30Hz)
+    needed: 54,          // how many of them must agree before the verdict changes
+    minMs: 30, maxMs: 37,  // frame interval that counts as throttled
+    fastMs: 25,          // anything quicker is a normal (60Hz or higher) frame
+    maxWorkMs: 20,       // a 30Hz frame that took longer than this to build is ordinary lag
+    stallMs: 100,        // hitches and tab switches are ignored outright
+    tapGuardMs: 500      // stops a tap already in flight from dismissing the warning unread
+};
+// In memory only, so the warning can appear again the next time the game is opened, and not before
+const lowPower = { samples: [], count: { low: 0, fast: 0, other: 0 }, throttled: false, sawNormal: false, shown: false, open: false, openedAt: 0 };
+// Throws away the current window of frame samples
+function resetLowPowerSamples() {
+    lowPower.samples.length = 0;
+    lowPower.count.low = lowPower.count.fast = lowPower.count.other = 0;
+}
+// Fed once per frame by gameLoop: classifies the frame and opens the warning when it's due
+function watchLowPower(frameMs, workMs) {
+    if (lowPower.shown || document.hidden || frameMs <= 0 || frameMs > LOW_POWER.stallMs) return;
+    let kind = frameMs < LOW_POWER.fastMs ? 'fast'
+        : (frameMs >= LOW_POWER.minMs && frameMs <= LOW_POWER.maxMs && workMs < LOW_POWER.maxWorkMs) ? 'low' : 'other';
+    lowPower.samples.push(kind);
+    lowPower.count[kind]++;
+    if (lowPower.samples.length > LOW_POWER.sampleSize) lowPower.count[lowPower.samples.shift()]--;
+    if (lowPower.count.low >= LOW_POWER.needed) lowPower.throttled = true;
+    else if (lowPower.count.fast >= LOW_POWER.needed) { lowPower.throttled = false; lowPower.sawNormal = true; }
+    if (!lowPower.throttled || attractMode) return;
+    // Already in low power when the game was opened: hold until a level is being played.
+    // Switched on while the game was open: warn right away, wherever the player is
+    if (!lowPower.sawNormal && (gameState !== 'playing' || townActive)) return;
+    openLowPowerWarning();
+}
+// Shows the warning and freezes gameplay (gameLoop stops calling update() while it's open)
+function openLowPowerWarning() {
+    lowPower.shown = lowPower.open = true;
+    lowPower.openedAt = performance.now();
+    // Drop any swipe or tap in progress so it can't move the slime after resuming
+    isDragging = false; lionDragging = false; lionLastTapTime = 0; lionTapStartTime = 0;
+    // update() normally manages the bee drone, so quiet it by hand; it comes back on its own afterwards
+    if (beeBuzzGain) beeBuzzGain.gain.setTargetAtTime(0, actx.currentTime, 0.05);
+    byId('low-power-warning').classList.add('show');
+    byId('low-power-dismiss').focus({ preventScroll: true });
+}
+// Closes the warning and resumes exactly where the game left off
+function dismissLowPowerWarning() {
+    if (performance.now() - lowPower.openedAt < LOW_POWER.tapGuardMs) return;
+    lowPower.open = false;
+    for (let k in tKeys) delete tKeys[k];  // keys released while frozen shouldn't stay held
+    byId('low-power-warning').classList.remove('show');
+    byId('low-power-dismiss').blur();
+}
+byId('low-power-dismiss').addEventListener('click', dismissLowPowerWarning);
+// Keep touches and clicks on the warning from reaching the game's window-level swipe and tap handlers
+['pointerdown', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'touchstart', 'touchmove', 'touchend', 'click'].forEach(t => {
+    byId('low-power-warning').addEventListener(t, e => e.stopPropagation(), { passive: true });
+});
+document.addEventListener('visibilitychange', resetLowPowerSamples);
 // Main loop: fixed-timestep updates with interpolated drawing each frame
 function gameLoop(currentTime) {
     // Independent wall-clock measurement, taken fresh right here rather than trusting the rAF-supplied timestamp
@@ -9226,7 +9304,8 @@ function gameLoop(currentTime) {
     perfStats.wallDeltaSum += wallDelta;
     let rafDelta = currentTime - lastTime;
     perfStats.rafDeltaSum += rafDelta;
-    accumulator += rafDelta;
+    // Nothing banks up while the low power warning has the game paused
+    accumulator = lowPower.open ? 0 : accumulator + rafDelta;
     lastTime = currentTime;
     let tUpdateStart = performance.now();
     let steps = 0;
@@ -9239,7 +9318,7 @@ function gameLoop(currentTime) {
     perfStats.totalSteps += steps;
     let tUpdateEnd = performance.now();
     // Leftover fraction of a timestep, used by draw() to interpolate rendered positions between the previous and current...
-    renderAlpha = Math.min(1, accumulator / timeStep);
+    if (!lowPower.open) renderAlpha = Math.min(1, accumulator / timeStep);
     draw();
     if (townActive && tFade > 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = 'rgba(0,0,0,' + tFade + ')'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     let tDrawEnd = performance.now();
@@ -9249,6 +9328,7 @@ function gameLoop(currentTime) {
     perfStats.draw += (tDrawEnd - tUpdateEnd);
     perfStats.pixelate += (tPixelateEnd - tDrawEnd);
     reportPerfIfReady();
+    watchLowPower(rafDelta, tPixelateEnd - tUpdateStart);
     requestAnimationFrame(gameLoop);
 }
 // ---- BOOT OVERLAY A one-time splash that plays on first load, on top of the regular (untouched) title screen ----
